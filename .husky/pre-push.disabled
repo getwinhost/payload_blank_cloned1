@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+echo "▶ Running build before push..."
+
+pnpm build
+
+echo "✅ Build successful — pushing allowed"
+exit 0

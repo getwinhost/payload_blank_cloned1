@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+echo "🔍 Pre-push validation..."
+
+# Check for uncommitted changes
+if ! git diff --quiet || ! git diff --cached --quiet; then
+    echo -e "${RED}❌ Uncommitted changes detected${NC}"
+    echo "Please commit or stash your changes before pushing."
+    exit 1
+fi
+
+# Check upstream configuration (warning only)
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+UPSTREAM=$(git rev-parse --abbrev-ref "@{u}" 2>/dev/null || echo "")
+
+if [ -z "$UPSTREAM" ]; then
+    echo -e "${YELLOW}⚠️  Branch '$BRANCH' has no upstream branch${NC}"
+    echo "   Run: git push --set-upstream origin $BRANCH"
+    # Don't fail, just warn
+fi
+
+echo -e "${GREEN}✅ Ready to push${NC}"
+exit 0

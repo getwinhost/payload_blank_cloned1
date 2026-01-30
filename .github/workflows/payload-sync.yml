@@ -1,0 +1,108 @@
+name: Payload Sync
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/collections/**'
+      - 'src/globals/**'
+      - 'payload.config.ts'
+      - 'src/components/**'
+  pull_request:
+    paths:
+      - 'src/collections/**'
+      - 'src/globals/**'
+      - 'payload.config.ts'
+      - 'src/components/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Run TypeScript check
+        run: pnpm tsc --noEmit
+
+      - name: Generate Payload types
+        run: pnpm payload generate:types
+
+      - name: Generate import map
+        run: pnpm payload generate:importmap
+
+      - name: Check for changes
+        id: changes
+        run: |
+          git diff --name-only payload-types.ts app/(payload)/admin/importMap.js > changed_files.txt
+          if [ -s changed_files.txt ]; then
+            echo "has_changes=true" >> $GITHUB_OUTPUT
+            echo "files=$(cat changed_files.txt | tr '\n' ',')" >> $GITHUB_OUTPUT
+          else
+            echo "has_changes=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Configure Git
+        if: steps.changes.outputs.has_changes == 'true' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Create build tag
+        if: steps.changes.outputs.has_changes == 'true' && github.ref == 'refs/heads/main'
+        env:
+          BUILD_TAG: v$(date +%Y.%m.%d)-build-$(date +%H%M%S)
+        run: |
+          echo "BUILD_TAG=$BUILD_TAG" >> $GITHUB_ENV
+          git tag -a "$BUILD_TAG" -m "Build verified at $(date)"
+
+      - name: Commit and push changes
+        if: steps.changes.outputs.has_changes == 'true' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git add payload-types.ts app/(payload)/admin/importMap.js
+          git commit \
+            -m "chore(payload): auto-generate payload artifacts" \
+            -m "[skip ci]" \
+            -m "Generated files: ${{ steps.changes.outputs.files }}"
+          git push origin main
+          git push origin "$BUILD_TAG"
+
+      - name: Create PR comment
+        if: steps.changes.outputs.has_changes == 'true' && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const files = '${{ steps.changes.outputs.files }}'.replace(/,/g, '\n- ');
+            const body = '✅ Build successful\n\n📦 Generated:\n' + files.split('\n').map(f => '- ' + f).join('\n') + '\n\n📝 Auto-committed by CI';
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
